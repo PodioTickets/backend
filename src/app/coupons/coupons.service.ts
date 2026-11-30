@@ -460,7 +460,7 @@ export class CouponsService {
     // resposta (que a tela já busca) em vez de um endpoint novo: zero request extra.
     // `ageCoupons` = faixas de TODOS os AGE exibíveis (selos dos cards), independente da
     // idade do usuário — a aplicação continua sendo o `appliedCoupon` abaixo.
-    const { quantityCoupons, ageCoupons: displayableAgeCoupons } =
+    const { quantityCoupons, ageCoupons: displayableAgeCoupons, manualCouponTicketIds } =
       await this.getDisplayableAutoCoupons(eventId);
 
     // Sem usuário ou sem data de nascimento não há idade a avaliar.
@@ -475,6 +475,7 @@ export class CouponsService {
           appliedCoupon: null,
           quantityCoupons,
           ageCoupons: displayableAgeCoupons,
+          manualCouponTicketIds,
         },
       };
     }
@@ -593,6 +594,7 @@ export class CouponsService {
           : null,
         quantityCoupons,
         ageCoupons: displayableAgeCoupons,
+        manualCouponTicketIds,
       },
     };
   }
@@ -603,12 +605,15 @@ export class CouponsService {
    * aplicado, senão o 1º criado), como o checkout. Só regras de aplicação; nada de
    * usageCount/maxUsage/note/listas. AGE com lista exclusiva de documento fica de fora:
    * o selo prometeria o desconto a quem não está na lista.
+   * DISCOUNT (cupom de código) vem na mesma query só para `manualCouponTicketIds`: os
+   * ingressos cobertos, sem código/valor/regras, para o /ingressos começar a categoria
+   * fechada também sem o link (regra do usuário, 30/11).
    */
   private async getDisplayableAutoCoupons(eventId: string) {
     const coupons = await this.prisma.getReadClient().coupon.findMany({
       where: {
         eventId,
-        couponType: { in: ['QUANTITY', 'AGE'] },
+        couponType: { in: ['QUANTITY', 'AGE', 'DISCOUNT'] },
         status: 'ACTIVE',
         deletedAt: null,
         OR: [{ expiryDate: null }, { expiryDate: { gt: new Date() } }],
@@ -634,7 +639,16 @@ export class CouponsService {
       orderBy: { createdAt: 'asc' },
     });
     const available: typeof coupons = [];
+    // 'all' = algum cupom de código cobre o evento inteiro.
+    const manualCouponTicketIds = new Set<string>();
     for (const c of coupons) {
+      if (c.couponType === 'DISCOUNT') {
+        // Só fecha categoria: sem a query de reservas por cupom (evita N+1 por código).
+        if (c.maxUsage != null && c.usageCount >= c.maxUsage) continue;
+        const ids = !c.appliesTo || c.appliesTo === 'all' ? ['all'] : parseAppliesToArray(c.appliesTo);
+        for (const id of ids) manualCouponTicketIds.add(id);
+        continue;
+      }
       if (c.couponType === 'AGE' && (c.cpfListStatus === 'ENABLED' || (c.minAge == null && c.maxAge == null))) continue;
       if (c.maxUsage != null) {
         const reserved = await sumActiveCouponReservations(this.prisma.getWriteClient(), c.id);
@@ -664,6 +678,7 @@ export class CouponsService {
       ageCoupons: available
         .filter((c) => c.couponType === 'AGE')
         .map((c) => ({ ...pub(c), minAge: c.minAge, maxAge: c.maxAge })),
+      manualCouponTicketIds: [...manualCouponTicketIds],
     };
   }
 

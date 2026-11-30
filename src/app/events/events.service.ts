@@ -5581,6 +5581,7 @@ export class EventsService {
    * 'COMPLETED'`) perdia todas as CONFIRMED (pagas com evento futuro). CHARGEBACK/REFUNDED
    * filtram por `payment REFUNDED` + metadata (o chamador pós-filtra via `targetRefundType`).
    * `"VOUCHER"` = pago + (cortesia OU voucher com pedido R$0); "Pago" exclui esses.
+   * `"PAID_OR_VOUCHER"` ("Confirmado", padrão da tela) = "Pago" + "Voucher" juntos.
    * Retorna `targetRefundType` quando o chamador precisa refinar por metadata do pagamento.
    */
   private applyRegistrationStatusFilter(
@@ -5592,7 +5593,7 @@ export class EventsService {
       where.order = { ...where.order, payment: { status: PaymentStatus.REFUNDED } };
       return { targetRefundType: status === 'CHARGEBACK' ? 'CHARGEBACK' : 'REFUND' };
     }
-    if (status === 'COMPLETED' || status === 'VOUCHER') {
+    if (status === 'COMPLETED' || status === 'VOUCHER' || status === 'PAID_OR_VOUCHER') {
       // "Pago" e "Voucher" partem da mesma base (pago de verdade) e se separam pela
       // regra do selo da linha (`isVoucherRegistration` no front): cortesia do painel
       // OU voucher que zerou o pedido. Pedido gratuito é gravado como PAID de R$0, então
@@ -5606,7 +5607,7 @@ export class EventsService {
       where.order = {
         ...where.order,
         payment: { status: PaymentStatus.PAID },
-        ...(status === 'VOUCHER' ? voucherOrder : { NOT: voucherOrder }),
+        ...(status === 'VOUCHER' ? voucherOrder : status === 'COMPLETED' ? { NOT: voucherOrder } : {}),
       };
     } else if (status === 'CONFIRMED' || status === 'CANCELLED') {
       where.status = status as RegistrationStatus;

@@ -42,6 +42,13 @@ describe('EventsService.applyRegistrationStatusFilter', () => {
     expect(targetRefundType).toBeNull();
   });
 
+  it('"PAID_OR_VOUCHER" (Confirmado) → mesma base do Pago, sem separar voucher', () => {
+    const { where, targetRefundType } = apply('PAID_OR_VOUCHER');
+    expect(where.status).toEqual({ in: [RegistrationStatus.CONFIRMED, RegistrationStatus.COMPLETED] });
+    expect(where.order).toEqual({ payment: { status: PaymentStatus.PAID } });
+    expect(targetRefundType).toBeNull();
+  });
+
   it('"VOUCHER" preserva filtro de data já presente em where.order', () => {
     const where: any = { eventId: 'e', order: { createdAt: { gte: 'x' } } };
     (svc as any).applyRegistrationStatusFilter(where, 'VOUCHER');
