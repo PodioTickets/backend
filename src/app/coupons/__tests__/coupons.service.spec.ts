@@ -302,6 +302,27 @@ describe('CouponsService.previewByCode', () => {
       ]);
     });
 
+    it('manualCouponTicketIds: só os ingressos dos cupons de código, sem código/valor', async () => {
+      const manual = (over: any) => ({
+        couponType: 'DISCOUNT', code: 'SEGREDO', type: 'PERCENTAGE', value: 10, usageCount: 0, maxUsage: null, ...over,
+      });
+      setupAge({
+        coupons: [
+          manual({ id: 'm-1', appliesTo: '["t-1","t-2"]' }),
+          manual({ id: 'm-2', appliesTo: 't-2' }),
+          manual({ id: 'm-esgotado', appliesTo: 't-3', usageCount: 5, maxUsage: 5 }),
+        ],
+      });
+      const res: any = await service.getApplicableAgeCoupons('evt-1', null);
+      expect(res.data.manualCouponTicketIds).toEqual(['t-1', 't-2']);
+      expect(res.data.quantityCoupons).toEqual([]);
+      expect(JSON.stringify(res.data)).not.toContain('SEGREDO');
+
+      setupAge({ coupons: [manual({ id: 'm-all', appliesTo: null })] });
+      const all: any = await service.getApplicableAgeCoupons('evt-1', { dateOfBirth: dob20 });
+      expect(all.data.manualCouponTicketIds).toEqual(['all']);
+    });
+
     it('cupom QUANTITY esgotado (vendas + reservas) fica de fora', async () => {
       setupAge({ coupons: [qtyCoupon({ usageCount: 4, maxUsage: 5 })], reserved: 1 });
       const res: any = await service.getApplicableAgeCoupons('evt-1', { dateOfBirth: dob20 });

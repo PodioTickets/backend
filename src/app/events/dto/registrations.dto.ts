@@ -18,7 +18,7 @@ export class RegistrationsQueryDto {
 
   @IsOptional()
   @IsString()
-  status?: RegistrationStatus | 'CHARGEBACK' | 'REFUNDED' | 'VOUCHER';
+  status?: RegistrationStatus | 'CHARGEBACK' | 'REFUNDED' | 'VOUCHER' | 'PAID_OR_VOUCHER';
 
   @IsOptional()
   @IsString()
