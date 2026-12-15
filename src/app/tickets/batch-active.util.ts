@@ -51,6 +51,43 @@ function isStartReached(b: BatchWithSold, now: Date): boolean {
 }
 
 /**
+ * Índice do lote POR TEMPO que abriu por último (maior início já atingido, não a posição: os
+ * períodos podem estar fora de ordem). Nenhum aberto → 0, a base (antes da data ela é "não
+ * iniciada" na reserva).
+ */
+function latestOpenedByTime(sorted: BatchWithSold[], now: Date): number {
+  let idx = 0;
+  let latestStart = -Infinity;
+  sorted.forEach((b, i) => {
+    if (b.triggerType === EXHAUST || !isStartReached(b, now)) return;
+    const start = b.startDate?.getTime() ?? -Infinity;
+    if (start >= latestStart) {
+      idx = i;
+      latestStart = start;
+    }
+  });
+  return idx;
+}
+
+/**
+ * Lotes ENCERRADOS porque um lote por data mais novo ativou (regra do usuário 2026-12-15): a sobra
+ * deles não vende mais e a edição do ingresso mostra 0 vagas. Só leitura — `quantity` e
+ * `availableQuantity` ficam como estão no banco (o dashboard calcula vendido = total − saldo).
+ */
+export function getClosedBatchIds(batches: BatchWithSold[], now: Date): Set<string> {
+  const sorted = [...batches].sort((a, b) => a.sortOrder - b.sortOrder);
+  const current = latestOpenedByTime(sorted, now);
+  const closed = new Set<string>();
+  sorted.forEach((b, i) => {
+    if (i === current) return;
+    // "Ao esgotar o anterior" acompanha o lote de que depende.
+    const isClosed = i > 0 && b.triggerType === EXHAUST ? closed.has(sorted[i - 1].id) : isStartReached(b, now);
+    if (isClosed) closed.add(b.id);
+  });
+  return closed;
+}
+
+/**
  * `autoSoldOutAt` = esgotamento automático do INGRESSO (`Ticket.autoSoldOutAt`, wall-clock
  * como UTC): passado o instante (BRT), o ingresso fica ESGOTADO mesmo com vaga e sem
  * fallback. Mora aqui para valer igual na leitura, na reserva e na troca.
@@ -62,19 +99,8 @@ export function resolveActiveBatch(
 ): { batch: BatchWithSold; batchNumber: number; status: 'AVAILABLE' | 'SOLD_OUT' } {
   const sorted = [...batches].sort((a, b) => a.sortOrder - b.sortOrder);
 
-  // 1) Lote POR TEMPO que abriu por último (maior início já atingido, não a posição: os
-  //    períodos podem estar fora de ordem). Nenhum aberto → 1º lote, a base (antes da data
-  //    ele é "não iniciado" na reserva).
-  let activeIdx = 0;
-  let latestStart = -Infinity;
-  sorted.forEach((b, i) => {
-    if (b.triggerType === EXHAUST || !isStartReached(b, now)) return;
-    const start = b.startDate?.getTime() ?? -Infinity;
-    if (start >= latestStart) {
-      activeIdx = i;
-      latestStart = start;
-    }
-  });
+  // 1) Lote POR TEMPO que abriu por último.
+  let activeIdx = latestOpenedByTime(sorted, now);
   // 2) Dali em diante, cada lote por esgotamento abre quando o anterior VENDEU tudo. Um
   //    cancelamento baixa `quantitySold` e devolve a vez ao lote que recebeu a vaga.
   while (

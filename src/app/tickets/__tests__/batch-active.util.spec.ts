@@ -11,7 +11,7 @@
  *  janela de inscrição (orders.reserve / registrations).
  * ============================================================================
  */
-import { getBatchPeriodError, resolveActiveBatch, type BatchWithSold } from '../batch-active.util';
+import { getBatchPeriodError, getClosedBatchIds, resolveActiveBatch, type BatchWithSold } from '../batch-active.util';
 
 /** Lote BY_TIME com defaults; sobrescreva o que o caso precisar. */
 function batch(over: Partial<BatchWithSold> = {}): BatchWithSold {
@@ -303,6 +303,25 @@ describe('resolveActiveBatch — lote POR DATA abre na data mesmo com lotes ante
     const r = resolveActiveBatch([l1, l2, l3, l4], after);
     expect(r.batch.id).toBe('l4');
     expect(r.status).toBe('SOLD_OUT');
+  });
+});
+
+describe('getClosedBatchIds — lote por data ativou, os anteriores zeram (15/12)', () => {
+  const l1 = batch({ id: 'l1', sortOrder: 0, startDate: new Date('2030-04-01T00:00:00.000Z') });
+  const l2 = batch({ id: 'l2', sortOrder: 1, triggerType: 'AFTER_PREVIOUS_SOLD_OUT' });
+  const l3 = batch({ id: 'l3', sortOrder: 2, startDate: new Date('2030-04-10T00:00:00.000Z') });
+  const l4 = batch({ id: 'l4', sortOrder: 3, triggerType: 'AFTER_PREVIOUS_SOLD_OUT' });
+  const l5 = batch({ id: 'l5', sortOrder: 4, startDate: new Date('2030-05-01T00:00:00.000Z') });
+  const closed = (now: string) => [...getClosedBatchIds([l1, l2, l3, l4, l5], new Date(now))];
+
+  it('antes da virada ninguém encerra; futuro também não', () => {
+    expect(closed('2030-03-01T00:00:00.000Z')).toEqual([]);
+    expect(closed('2030-04-10T02:59:00.000Z')).toEqual([]); // 1 min antes da virada em BRT
+  });
+
+  it('na virada encerram o anterior e o "ao esgotar" ligado a ele; os seguintes não', () => {
+    expect(closed('2030-04-10T03:00:00.000Z')).toEqual(['l1', 'l2']);
+    expect(closed('2030-05-02T00:00:00.000Z')).toEqual(['l1', 'l2', 'l3', 'l4']);
   });
 });
 
