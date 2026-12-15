@@ -1069,8 +1069,8 @@ export class OrdersService {
       }));
 
       // Lote ativo pela regra CANÔNICA (mesma da leitura de ingressos/busca) —
-      // inclui fechamento de janela BY_TIME e fallback pro lote por esgotamento
-      // anterior. Ter a MESMA fonte que o checkout evita o mismatch em que a tela
+      // inclui fechamento de janela BY_TIME e a volta ao lote anterior quando uma vaga
+      // dele é devolvida. Ter a MESMA fonte que o checkout evita o mismatch em que a tela
       // mostra o lote comprável e a reserva o rejeita.
       const { batch: activeBatch, status: activeStatus } = resolveActiveBatch(
         batchesWithSold,

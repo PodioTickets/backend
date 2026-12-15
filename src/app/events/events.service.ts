@@ -1769,7 +1769,7 @@ export class EventsService {
       where: { eventId: event.id, isActive: true },
       select: {
         id: true,
-        batches: { select: { id: true, availableQuantity: true, startDate: true, endDate: true } },
+        batches: { select: { id: true, quantity: true, availableQuantity: true, price: true, startDate: true, endDate: true, sortOrder: true, triggerType: true } },
       },
     });
 
@@ -1893,11 +1893,7 @@ export class EventsService {
     Map<
       string,
       Array<{
-        batches: Array<{
-          availableQuantity: number;
-          startDate: Date | null;
-          endDate: Date | null;
-        }>;
+        batches: Array<Omit<BatchWithSold, 'quantitySold'>>;
       }>
     >
   > {
@@ -1906,7 +1902,7 @@ export class EventsService {
       select: {
         eventId: true,
         batches: {
-          select: { availableQuantity: true, startDate: true, endDate: true },
+          select: { id: true, quantity: true, availableQuantity: true, price: true, startDate: true, endDate: true, sortOrder: true, triggerType: true },
         },
       },
     });
@@ -1914,11 +1910,7 @@ export class EventsService {
     const ticketsByEvent = new Map<
       string,
       Array<{
-        batches: Array<{
-          availableQuantity: number;
-          startDate: Date | null;
-          endDate: Date | null;
-        }>;
+        batches: Array<Omit<BatchWithSold, 'quantitySold'>>;
       }>
     >();
     for (const t of tickets) {
@@ -1943,11 +1935,7 @@ export class EventsService {
     eventStatus: EventStatus,
     eventDate: Date,
     tickets: Array<{
-      batches: Array<{
-        availableQuantity: number;
-        startDate: Date | null;
-        endDate: Date | null;
-      }>;
+      batches: Array<Omit<BatchWithSold, 'quantitySold'>>;
     }>,
     /** Teto de vagas do evento atingido → esgotado, independentemente dos lotes. */
     eventCapReached = false,
@@ -1974,17 +1962,14 @@ export class EventsService {
     const now = new Date();
     for (const ticket of tickets) {
       if (!ticket.batches?.length) continue;
-      // Vaga = existe um lote VIGENTE (dentro da janela start/end) com saldo real (>0).
-      // start/end são WALL-CLOCK (UTC) → instante real em BRT via `eventWindowInstant`
-      // (+3h); senão a janela do lote fechava 3h CEDO e o evento aparecia "Esgotado"
-      // ainda dentro do horário (mesma convenção da janela de inscrição).
-      const hasActiveRoom = ticket.batches.some(
-        (b) =>
-          (!b.startDate || eventWindowInstant(b.startDate) <= now) &&
-          (!b.endDate || eventWindowInstant(b.endDate) >= now) &&
-          b.availableQuantity > 0,
+      // Vaga = o lote ATIVO (regra do checkout) está à venda e já começou. Olhar qualquer
+      // lote com saldo deixava "Inscreva-se" aceso por sobra de lote anterior, que se
+      // esgota quando o seguinte ativa. Vendido = capacidade − saldo evita outra query.
+      const { batch, status } = resolveActiveBatch(
+        ticket.batches.map((b) => ({ ...b, quantitySold: b.quantity - b.availableQuantity })),
+        now,
       );
-      if (hasActiveRoom) return true;
+      if (status === 'AVAILABLE' && (!batch.startDate || eventWindowInstant(batch.startDate) <= now)) return true;
     }
     return false;
   }
@@ -2000,11 +1985,7 @@ export class EventsService {
     eventStatus: EventStatus,
     eventDate: Date,
     tickets: Array<{
-      batches: Array<{
-        availableQuantity: number;
-        startDate: Date | null;
-        endDate: Date | null;
-      }>;
+      batches: Array<Omit<BatchWithSold, 'quantitySold'>>;
     }>,
     /** ID + teto do evento — quando o teto é atingido, esgota antes dos lotes. */
     eventId: string,
