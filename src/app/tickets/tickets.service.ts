@@ -15,7 +15,7 @@ import {
 } from './ticket-audit.helpers';
 import { CacheRedisService } from '../../common/services/cache-redis.service';
 import { stripDeletedTicketFromKitSelectionDisplay } from '../events/kit-selection-display.prune';
-import { getBatchPeriodError, resolveActiveBatch, type BatchWithSold } from './batch-active.util';
+import { getBatchPeriodError, getClosedBatchIds, resolveActiveBatch, type BatchWithSold } from './batch-active.util';
 import { assertPurchaseQuantityRange } from './purchase-quantity.util';
 import { PRODUCT_VARIATIONS_INCLUDE } from '../products/product.constants';
 
@@ -480,6 +480,8 @@ export class TicketsService {
     const { batch: activeBatch, batchNumber, status: activeBatchStatus } =
       resolveActiveBatch(batches, now, ticket.autoSoldOutAt);
 
+    const closedBatchIds = getClosedBatchIds(batches, now);
+
     const label = batchOrdinalLabel(batchNumber, batches.length);
 
     // SOLD_OUT canônico (inclui lote por tempo encerrado sem fallback) zera o saldo
@@ -499,7 +501,7 @@ export class TicketsService {
       activeBatchNumber: batchNumber,
       activeBatchLabel: activeBatchStatus === 'SOLD_OUT' && label ? `${label} esgotado` : label,
       activeBatchStatus,
-      batches,
+      batches: batches.map((b) => ({ ...b, isClosed: closedBatchIds.has(b.id) })),
       ageLimit: {
         min: ticket.ageLimitMin,
         max: ticket.ageLimitMax,
