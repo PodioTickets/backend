@@ -15,7 +15,7 @@ import {
 } from './ticket-audit.helpers';
 import { CacheRedisService } from '../../common/services/cache-redis.service';
 import { stripDeletedTicketFromKitSelectionDisplay } from '../events/kit-selection-display.prune';
-import { getBatchPeriodError, getClosedBatchIds, resolveActiveBatch, type BatchWithSold } from './batch-active.util';
+import { areBatchPeriodsUnchanged, getBatchPeriodError, getClosedBatchIds, resolveActiveBatch, type BatchWithSold } from './batch-active.util';
 import { assertPurchaseQuantityRange } from './purchase-quantity.util';
 import { PRODUCT_VARIATIONS_INCLUDE } from '../products/product.constants';
 
@@ -118,15 +118,15 @@ export class TicketsService {
       }
     }
 
-    // Validar kitId se fornecido
-    if (createTicketDto.hasKit && createTicketDto.kitId) {
-      const kit = await prismaRead.kit.findUnique({
-        where: { id: createTicketDto.kitId },
-      });
-      if (!kit || kit.eventId !== eventId) {
-        throw new NotFoundException('Kit não encontrado');
-      }
-    }
+    // [KIT ANTIGO — desativado em 16/12/2026] kit é Product e vem em productIds.
+    // if (createTicketDto.hasKit && createTicketDto.kitId) {
+    //   const kit = await prismaRead.kit.findUnique({
+    //     where: { id: createTicketDto.kitId },
+    //   });
+    //   if (!kit || kit.eventId !== eventId) {
+    //     throw new NotFoundException('Kit não encontrado');
+    //   }
+    // }
 
     // Validar productIds se fornecido
     if (createTicketDto.hasKit && createTicketDto.productIds && createTicketDto.productIds.length > 0) {
@@ -171,10 +171,10 @@ export class TicketsService {
           maxPurchaseQuantity: createTicketDto.maxPurchaseQuantity ?? null,
           autoSoldOutAt: createTicketDto.autoSoldOutAt ? new Date(createTicketDto.autoSoldOutAt) : null,
           hasKit: createTicketDto.hasKit || false,
-          // kitId/produtos só existem quando o ingresso TEM kit. Sem esse gate, um payload
-          // com hasKit=false + productIds/kitId criaria vínculos órfãos e o checkout exibiria
+          // Produtos só são vinculados quando o ingresso TEM kit. Sem esse gate, um payload
+          // com hasKit=false + productIds criaria vínculos órfãos e o checkout exibiria
           // produtos num ingresso sem kit.
-          kitId: createTicketDto.hasKit ? createTicketDto.kitId : null,
+          // kitId: createTicketDto.hasKit ? createTicketDto.kitId : null, // [KIT ANTIGO — desativado em 16/12/2026]
           eventId,
           batches: {
             create: createTicketDto.batches.map((b, i) => ({
@@ -205,7 +205,7 @@ export class TicketsService {
             },
           },
           category: true,
-          kit: true,
+          // kit: true, // [KIT ANTIGO — desativado em 16/12/2026]
         },
       });
 
@@ -294,11 +294,7 @@ export class TicketsService {
             },
           },
           category: true,
-          kit: {
-            include: {
-              items: true,
-            },
-          },
+          // kit: { include: { items: true } }, // [KIT ANTIGO — desativado em 16/12/2026]
         },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
       }),
@@ -430,11 +426,7 @@ export class TicketsService {
           },
         },
         category: true,
-        kit: {
-          include: {
-            items: true,
-          },
-        },
+        // kit: { include: { items: true } }, // [KIT ANTIGO — desativado em 16/12/2026]
         event: {
           select: {
             id: true,
@@ -545,6 +537,7 @@ export class TicketsService {
             price: true,
             startDate: true,
             endDate: true,
+            triggerType: true,
           },
         },
       },
@@ -558,7 +551,9 @@ export class TicketsService {
     if (updateTicketDto.batches && updateTicketDto.batches.length === 0) {
       throw new BadRequestException('Ingresso deve ter pelo menos um lote');
     }
-    if (updateTicketDto.batches) this.assertBatchPeriods(updateTicketDto.batches);
+    if (updateTicketDto.batches && !areBatchPeriodsUnchanged(updateTicketDto.batches, ticket.batches)) {
+      this.assertBatchPeriods(updateTicketDto.batches);
+    }
 
     if (updateTicketDto.ageLimit && !updateTicketDto.ageLimit.min && !updateTicketDto.ageLimit.max) {
       throw new BadRequestException('ageLimit must have at least min or max');
@@ -572,6 +567,7 @@ export class TicketsService {
     const updateData: any = { ...updateTicketDto };
     delete updateData.batches;
     delete updateData.productIds;
+    delete updateData.kitId; // [KIT ANTIGO — desativado em 16/12/2026]
     delete updateData.ageLimit;
 
     if ('ageLimit' in updateTicketDto) {
@@ -690,13 +686,11 @@ export class TicketsService {
       }
     }
 
-    // Ingresso SEM kit não pode manter vínculos de produto nem kitId. Vale tanto quando o kit
+    // Ingresso SEM kit não pode manter vínculos de produto. Vale tanto quando o kit
     // é desligado neste update (hasKit=false) quanto pra higienizar dados legados órfãos no
     // próximo save. `?? ticket.hasKit`: se o payload não reenvia hasKit, mantém o estado atual.
     const resultingHasKit = updateTicketDto.hasKit ?? ticket.hasKit;
-    if (!resultingHasKit) {
-      updateData.kitId = null;
-    }
+    // if (!resultingHasKit) updateData.kitId = null; // [KIT ANTIGO — desativado em 16/12/2026]
 
     // Valida os produtos apenas quando eles serão de fato vinculados (ingresso com kit).
     // Ao desligar o kit, um productIds residual no payload é ignorado — não deve gerar erro.
@@ -825,7 +819,7 @@ export class TicketsService {
             },
           },
           category: true,
-          kit: true,
+          // kit: true, // [KIT ANTIGO — desativado em 16/12/2026]
         },
       });
 
@@ -1025,7 +1019,7 @@ export class TicketsService {
           maxPurchaseQuantity: originalTicket.maxPurchaseQuantity,
           autoSoldOutAt: originalTicket.autoSoldOutAt,
           hasKit: originalTicket.hasKit,
-          kitId: originalTicket.kitId,
+          // kitId: originalTicket.kitId, // [KIT ANTIGO — desativado em 16/12/2026]
           eventId: originalTicket.eventId,
           isActive: originalTicket.isActive,
           batches: {
@@ -1062,7 +1056,7 @@ export class TicketsService {
             },
           },
           category: true,
-          kit: true,
+          // kit: true, // [KIT ANTIGO — desativado em 16/12/2026]
         },
       });
 

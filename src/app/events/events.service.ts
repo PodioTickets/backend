@@ -1830,7 +1830,7 @@ export class EventsService {
           include: { product: { include: PRODUCT_VARIATIONS_INCLUDE } },
         },
         category: true,
-        kit: { include: { items: { include: { product: true } } } },
+        // kit: { include: { items: { include: { product: true } } } }, // [KIT ANTIGO — desativado em 16/12/2026]
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });

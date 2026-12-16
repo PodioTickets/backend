@@ -8,7 +8,8 @@ import { OrganizerMemberAccessService } from '../organizations/organizer-member-
 import { eventWindowInstant } from '../../common/utils/brt-date.util';
 import { isEventDatePast } from '../../common/utils/event-status.util';
 // QR Code é gerado dinamicamente no frontend/backend usando o payload salvo em qrCode
-import { KitsService } from '../kits/kits.service';
+// [KIT ANTIGO — desativado em 16/12/2026]
+// import { KitsService } from '../kits/kits.service';
 import { EmailService } from '../../common/services/email.service';
 import { isDocumentInList, resolveDocument } from '../../common/utils/document.util';
 import { tryConsumeVoucherUnreserved } from '../../common/utils/voucher-reservation.util';
@@ -79,7 +80,7 @@ export class RegistrationsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly kitsService: KitsService,
+    // private readonly kitsService: KitsService, // [KIT ANTIGO — desativado em 16/12/2026]
     private readonly emailService: EmailService,
     private readonly ticketPdfService: TicketPdfService,
     // Reúso do gerador de comprovante (recibo) do pedido — mesmo PDF do download
@@ -224,10 +225,14 @@ export class RegistrationsService {
       totalAmount += modality.price;
     }
 
-    // Verificar estoque dos itens do kit
-    for (const kitItem of kitItems) {
-      await this.kitsService.checkStock(kitItem.kitItemId, kitItem.size, kitItem.quantity);
+    // [KIT ANTIGO — desativado em 16/12/2026] Kit é Product e entra pelo pedido (/orders). Recusa em vez de
+    // ignorar, para a inscrição não nascer sem o item escolhido.
+    if (kitItems.length > 0) {
+      throw new BadRequestException('Este formato de kit não é mais aceito. Escolha o kit pelo ingresso.');
     }
+    // for (const kitItem of kitItems) {
+    //   await this.kitsService.checkStock(kitItem.kitItemId, kitItem.size, kitItem.quantity);
+    // }
 
     // Determinar o usuário da inscrição (próprio ou convidado)
     let registrationUserId: string | null = userId;
@@ -422,19 +427,18 @@ export class RegistrationsService {
         });
       }
 
-      // Adicionar itens do kit e atualizar estoque
-      for (const kitItem of kitItems) {
-        await prisma.registrationKitItem.create({
-          data: {
-            registrationId: newRegistration.id,
-            kitItemId: kitItem.kitItemId,
-            selectedSize: kitItem.size,
-            quantity: kitItem.quantity,
-          },
-        });
-
-        await this.kitsService.updateStock(kitItem.kitItemId, kitItem.size, kitItem.quantity);
-      }
+      // [KIT ANTIGO — desativado em 16/12/2026]
+      // for (const kitItem of kitItems) {
+      //   await prisma.registrationKitItem.create({
+      //     data: {
+      //       registrationId: newRegistration.id,
+      //       kitItemId: kitItem.kitItemId,
+      //       selectedSize: kitItem.size,
+      //       quantity: kitItem.quantity,
+      //     },
+      //   });
+      //   await this.kitsService.updateStock(kitItem.kitItemId, kitItem.size, kitItem.quantity);
+      // }
 
       // Adicionar respostas das perguntas com snapshot da pergunta no momento da resposta
       for (const answer of questionAnswers) {

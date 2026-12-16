@@ -657,6 +657,7 @@ model Modality {
   @@index([eventId, isActive])
 }
 
+/// [KIT ANTIGO — desativado em 16/12/2026] Kit agora é Product com isKit = true. Tabela só para histórico.
 model Kit {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   eventId     String   @db.Uuid
@@ -673,6 +674,7 @@ model Kit {
   @@index([eventId])
 }
 
+/// [KIT ANTIGO — desativado em 16/12/2026] Ver Product/ProductVariation. Tabela só para histórico.
 model KitItem {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   kitId       String   @db.Uuid
@@ -768,6 +770,7 @@ model RegistrationModality {
   @@index([modalityId])
 }
 
+/// [KIT ANTIGO — desativado em 16/12/2026] Ver RegistrationProduct. Só leitura: inscrições antigas.
 model RegistrationKitItem {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   registrationId String   @db.Uuid
@@ -1198,7 +1201,7 @@ model Product {
   images             String[]
   primaryImageIndex  Int       @default(0)
   isIncludedInTicket Boolean   @default(false)
-  /// Kit (vários itens como variações; editado no modal de kit) × produto. Para o participante, iguais.
+  /// true = kit; false = produto avulso. Só diferencia os dois: variações, opções e estoque são iguais.
   isKit              Boolean   @default(false)
   basePrice          Int       @default(0) // Preço base em centavos
   isRequired         Boolean   @default(false)
@@ -1213,7 +1216,7 @@ model Product {
 
   event         Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
   variations    ProductVariation[]
-  /// Variações (perguntas) do kit, cada uma com suas opções (ProductVariation.groupId).
+  /// Variações (perguntas) do produto ou kit, cada uma com suas opções (ProductVariation.groupId).
   variationGroups ProductVariationGroup[]
   tickets       TicketProduct[]
   kitItems      KitItem[]

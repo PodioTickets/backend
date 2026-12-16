@@ -6,6 +6,7 @@ export class SelectedModalityDto {
   modalityId: string;
 }
 
+/** [KIT ANTIGO — desativado em 16/12/2026] Mantido só para responder 400 claro a quem ainda envia. */
 export class SelectedKitItemDto {
   @IsString()
   kitItemId: string;

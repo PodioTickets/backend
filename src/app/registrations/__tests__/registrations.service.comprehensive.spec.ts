@@ -139,9 +139,7 @@ describe('RegistrationsService - Comprehensive Tests', () => {
         const createDto = {
           eventId: 'event-123',
           modalities: [{ modalityId: 'mod-123' }],
-          kitItems: [
-            { kitItemId: 'kit-item-123', size: 'M', quantity: 1 },
-          ],
+          kitItems: [],
           questionAnswers: [
             { questionId: 'q-123', answer: 'Resposta teste' },
           ],
@@ -985,7 +983,7 @@ describe('RegistrationsService - Comprehensive Tests', () => {
       await expect(service.create(userId2, createDto)).rejects.toThrow(BadRequestException);
     });
 
-    it('should handle stock exhaustion during registration', async () => {
+    it('recusa o kit antigo (kitItems): kit agora é produto e entra pelo pedido', async () => {
       const userId = 'user-123';
       const futureDate = new Date();
       futureDate.setFullYear(futureDate.getFullYear() + 1);
@@ -1018,11 +1016,9 @@ describe('RegistrationsService - Comprehensive Tests', () => {
 
       mockPrismaService.event.findUnique.mockResolvedValue(mockEvent);
       mockPrismaService.modality.findMany.mockResolvedValue([mockModality]);
-      mockKitsService.checkStock.mockRejectedValue(
-        new BadRequestException('Insufficient stock. Available: 2, Requested: 5'),
-      );
 
-      await expect(service.create(userId, createDto)).rejects.toThrow(BadRequestException);
+      await expect(service.create(userId, createDto)).rejects.toThrow('Este formato de kit não é mais aceito');
+      expect(mockKitsService.checkStock).not.toHaveBeenCalled();
     });
   });
 

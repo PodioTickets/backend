@@ -129,8 +129,8 @@ export function resolveActiveBatch(
 }
 
 /**
- * Valida os períodos dos lotes de um ingresso (regra do usuário 2026-12-15). O lote 1 e os
- * POR DATA exigem início E término; períodos não podem se cruzar (amplia a regra de 24/11,
+ * Valida os períodos dos lotes de um ingresso (regra do usuário 2026-12-15). Os POR DATA
+ * exigem início E término; o lote 1 não tem datas (2026-12-16, vende até o próximo abrir); períodos não podem se cruzar (amplia a regra de 24/11,
  * que só barrava períodos idênticos). "Ao esgotar o anterior" não tem período próprio.
  * Encostar pode (um termina 12:00, o outro começa 12:00): o front manda o término com
  * `:59.999`, por isso a comparação é por minuto.
@@ -142,7 +142,7 @@ export function getBatchPeriodError(
   const minute = (d: string | Date) => Math.floor(new Date(d).getTime() / 60_000);
   const periods: Array<{ n: number; start: number; end: number }> = [];
   for (const [i, b] of batches.entries()) {
-    if (i > 0 && b.triggerType === EXHAUST) continue;
+    if (i === 0 || b.triggerType === EXHAUST) continue;
     const n = i + 1;
     if (!b.startDate || !b.endDate) return `Informe a data de início e a data de término do lote ${n}.`;
     const start = minute(b.startDate);
@@ -153,4 +153,22 @@ export function getBatchPeriodError(
     periods.push({ n, start, end });
   }
   return null;
+}
+
+/**
+ * Os períodos enviados são os que já estão no banco? Então não são revalidados: um ingresso
+ * antigo com data incorreta ainda pode mudar vagas/preço (regra do usuário 2026-12-16). Lote
+ * novo ou data alterada → valida tudo. Compara por minuto (o front completa os segundos).
+ */
+export function areBatchPeriodsUnchanged(
+  batches: Array<{ id?: string; startDate?: string | null; endDate?: string | null; triggerType?: string | null }>,
+  saved: Array<{ id: string; startDate: Date | null; endDate: Date | null; triggerType: string }>,
+): boolean {
+  const minute = (d?: string | Date | null) => (d ? Math.floor(new Date(d).getTime() / 60_000) : null);
+  return batches.slice(1).every((b) => {
+    const old = saved.find((s) => s.id === b.id);
+    if (!old || old.triggerType !== (b.triggerType ?? 'BY_TIME')) return false;
+    if (old.triggerType === EXHAUST) return true;
+    return minute(b.startDate) === minute(old.startDate) && minute(b.endDate) === minute(old.endDate);
+  });
 }

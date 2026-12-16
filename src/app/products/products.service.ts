@@ -135,16 +135,16 @@ export class ProductsService {
 
   /**
    * Valida e normaliza `variationGroups` (400 em pt-BR): nome da variação obrigatório e único
-   * no kit, ao menos 1 opção, nomes de opção obrigatórios e únicos na variação (trim +
+   * no produto/kit, ao menos 1 opção, nomes de opção obrigatórios e únicos na variação (trim +
    * case-insensitive). "Sem interesse" é reservado — o back cria/remove sozinho.
    */
   private normalizeVariationGroups(groups: ProductVariationGroupDto[]): NormalizedVariationGroup[] {
     const seenGroups = new Set<string>();
     return groups.map((g) => {
       const name = (g.name ?? '').trim();
-      if (!name) throw new BadRequestException('Informe o nome de todas as variações do kit.');
+      if (!name) throw new BadRequestException('Informe o nome de todas as variações.');
       if (seenGroups.has(name.toLowerCase())) {
-        throw new BadRequestException(`Já existe uma variação chamada "${name}" neste kit.`);
+        throw new BadRequestException(`Já existe uma variação chamada "${name}".`);
       }
       seenGroups.add(name.toLowerCase());
       if (!g.variations?.length) {
@@ -954,12 +954,10 @@ export class ProductsService {
     const hasPurchases = await prismaRead.registrationProduct.count({ where: { productId } }) > 0;
 
     await prismaWrite.$transaction(async (tx) => {
-      // Remove associação com ingressos e kits independente do tipo de delete
+      // Remove associação com ingressos independente do tipo de delete
       await tx.ticketProduct.deleteMany({ where: { productId } });
-      await tx.kitItem.updateMany({
-        where: { productId },
-        data: { productId: null },
-      });
+      // [KIT ANTIGO — desativado em 16/12/2026] no hard delete o próprio FK (SetNull) solta o KitItem.
+      // await tx.kitItem.updateMany({ where: { productId }, data: { productId: null } });
 
       const ev = await tx.event.findUnique({
         where: { id: eventId },

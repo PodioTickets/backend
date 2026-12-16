@@ -11,7 +11,7 @@
  *  janela de inscrição (orders.reserve / registrations).
  * ============================================================================
  */
-import { getBatchPeriodError, getClosedBatchIds, resolveActiveBatch, type BatchWithSold } from '../batch-active.util';
+import { areBatchPeriodsUnchanged, getBatchPeriodError, getClosedBatchIds, resolveActiveBatch, type BatchWithSold } from '../batch-active.util';
 
 /** Lote BY_TIME com defaults; sobrescreva o que o caso precisar. */
 function batch(over: Partial<BatchWithSold> = {}): BatchWithSold {
@@ -327,6 +327,7 @@ describe('getClosedBatchIds — lote por data ativou, os anteriores zeram (15/12
 
 describe('getBatchPeriodError — início/término obrigatórios e sem cruzamento (15/12)', () => {
   const p = (startDate: string | null, endDate: string | null, triggerType = 'BY_TIME') => ({ startDate, endDate, triggerType });
+  const lote1 = p(null, null);
   const jan1a10 = p('2030-01-01T00:00:00Z', '2030-01-10T23:59:59.999Z');
 
   it.each([
@@ -335,12 +336,13 @@ describe('getBatchPeriodError — início/término obrigatórios e sem cruzament
     ['contido', '2030-01-03T00:00:00Z', '2030-01-04T23:59:59.999Z'],
     ['engloba', '2029-12-01T00:00:00Z', '2030-02-01T23:59:59.999Z'],
   ])('recusa cruzamento: %s', (_caso, inicio, fim) => {
-    expect(getBatchPeriodError([jan1a10, p(inicio, fim)])).toMatch(/lotes 1 e 2 se cruzam/);
+    expect(getBatchPeriodError([lote1, jan1a10, p(inicio, fim)])).toMatch(/lotes 2 e 3 se cruzam/);
   });
 
   it('aceita em sequência, encostados no mesmo minuto e fora de ordem', () => {
     expect(
       getBatchPeriodError([
+        lote1,
         p('2030-01-11T00:00:00Z', '2030-01-20T12:00:59.999Z'),
         p('2030-01-20T12:00:00Z', '2030-01-30T23:59:59.999Z'),
         jan1a10,
@@ -348,16 +350,38 @@ describe('getBatchPeriodError — início/término obrigatórios e sem cruzament
     ).toBeNull();
   });
 
-  it('exige os dois no lote 1 e nos lotes por data; "ao esgotar o anterior" dispensa', () => {
+  it('exige os dois nos lotes por data; lote 1 e "ao esgotar o anterior" dispensam', () => {
     const fim = '2030-02-10T23:59:59.999Z';
-    expect(getBatchPeriodError([p(null, null)])).toMatch(/lote 1\./);
-    expect(getBatchPeriodError([p(null, null, 'AFTER_PREVIOUS_SOLD_OUT')])).toMatch(/lote 1\./);
+    expect(getBatchPeriodError([lote1])).toBeNull();
+    expect(getBatchPeriodError([jan1a10, p('2030-01-05T00:00:00Z', fim)])).toBeNull();
     expect(getBatchPeriodError([jan1a10, p('2030-02-01T00:00:00Z', null)])).toMatch(/lote 2\./);
     expect(getBatchPeriodError([jan1a10, p(null, fim)])).toMatch(/lote 2\./);
     expect(getBatchPeriodError([jan1a10, p(null, null, 'AFTER_PREVIOUS_SOLD_OUT')])).toBeNull();
   });
 
   it('recusa término anterior ao início', () => {
-    expect(getBatchPeriodError([p('2030-01-10T00:00:00Z', '2030-01-01T23:59:59.999Z')])).toMatch(/não pode ser anterior/);
+    expect(getBatchPeriodError([lote1, p('2030-01-10T00:00:00Z', '2030-01-01T23:59:59.999Z')])).toMatch(/não pode ser anterior/);
+  });
+});
+
+describe('areBatchPeriodsUnchanged — data incorreta já salva não trava as vagas (16/12)', () => {
+  const salvo = [
+    { id: 'l1', startDate: null, endDate: null, triggerType: 'BY_TIME' },
+    { id: 'l2', startDate: new Date('2030-01-05T00:00:00Z'), endDate: null, triggerType: 'BY_TIME' },
+    { id: 'l3', startDate: null, endDate: new Date('2030-01-09T00:00:00Z'), triggerType: 'AFTER_PREVIOUS_SOLD_OUT' },
+  ];
+  const l1 = { id: 'l1' };
+  const l2 = { id: 'l2', startDate: '2030-01-05T00:00:00.000Z', triggerType: 'BY_TIME' };
+  const l3 = { id: 'l3', triggerType: 'AFTER_PREVIOUS_SOLD_OUT' };
+
+  it('iguais às do banco (ou lote removido) → true', () => {
+    expect(areBatchPeriodsUnchanged([l1, l2, l3], salvo)).toBe(true);
+    expect(areBatchPeriodsUnchanged([l1, l2], salvo)).toBe(true);
+  });
+
+  it('data, tipo ou lote novo → false', () => {
+    expect(areBatchPeriodsUnchanged([l1, { ...l2, startDate: '2030-01-06T00:00:00.000Z' }], salvo)).toBe(false);
+    expect(areBatchPeriodsUnchanged([l1, { ...l2, triggerType: 'AFTER_PREVIOUS_SOLD_OUT' }], salvo)).toBe(false);
+    expect(areBatchPeriodsUnchanged([l1, l2, l3, { startDate: '2030-02-01T00:00:00.000Z' }], salvo)).toBe(false);
   });
 });

@@ -17,7 +17,7 @@ import {
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-/** Opção de uma variação (grupo) do kit. Sem preço próprio no fluxo novo (vale o basePrice). */
+/** Opção de uma variação (grupo) do produto ou kit. Sem preço próprio no fluxo novo (vale o basePrice). */
 export class ProductVariationGroupOptionDto {
   /** UUID da opção existente (preserva o id). Omitir para criar. */
   @IsOptional()
@@ -53,7 +53,7 @@ export class ProductVariationGroupOptionDto {
   sortOrder?: number;
 }
 
-/** Variação (pergunta) do kit, ex.: "Tamanho da camisa", com suas opções. */
+/** Variação (pergunta) do produto ou kit, ex.: "Tamanho da camisa", com suas opções. */
 export class ProductVariationGroupDto {
   /** UUID da variação existente (preserva o id). Omitir para criar. */
   @IsOptional()
@@ -180,7 +180,10 @@ export class CreateProductDto {
   })
   isIncludedInTicket?: boolean;
 
-  /** Kit (seção de kits do ingresso) × produto avulso. Definido na criação; não muda depois. */
+  /**
+   * Tipo do produto: kit (criado na seção de kits do ingresso) × produto avulso. Só diferencia os
+   * dois: variações, opções e estoque funcionam igual. Definido na criação; não muda depois.
+   */
   @IsOptional()
   @IsBoolean()
   @ApiPropertyOptional({ description: 'true = kit; false = produto avulso', default: false })
@@ -224,7 +227,7 @@ export class CreateProductDto {
   })
   variations?: ProductVariationDto[];
 
-  /** Kit com várias variações. Quando enviado, manda (vale sobre variationType/variations). `[]` = sem variação. */
+  /** Produto ou kit com várias variações. Quando enviado, manda (vale sobre variationType/variations). `[]` = sem variação. */
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
@@ -303,7 +306,7 @@ export class UpdateProductDto {
   @Type(() => ProductVariationDto)
   variations?: ProductVariationDto[];
 
-  /** Kit com várias variações. Quando enviado, manda (ids preservados; ausente = removido). */
+  /** Produto ou kit com várias variações. Quando enviado, manda (ids preservados; ausente = removido). */
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
