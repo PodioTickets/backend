@@ -166,21 +166,22 @@ export class CreateTicketDto {
 
   @IsOptional()
   @IsBoolean()
-  @ApiPropertyOptional({ description: 'If ticket includes a kit', default: false })
+  @ApiPropertyOptional({ description: 'If ticket has linked products (kits or products)', default: false })
   hasKit?: boolean;
 
   @ValidateIf((o) => o.hasKit === true)
   @IsOptional()
   @IsUUID()
-  @ApiPropertyOptional({ description: 'Kit ID (required if hasKit is true)' })
+  /** [KIT ANTIGO — desativado em 16/12/2026] Aceito e ignorado: o kit vai em `productIds`. */
+  @ApiPropertyOptional({ description: 'Deprecated: ignored. Kits are products; use productIds', deprecated: true })
   kitId?: string;
 
-  @ValidateIf((o) => o.hasKit === true && !o.kitId)
+  @ValidateIf((o) => o.hasKit === true)
   @IsOptional()
   @IsArray()
   @IsUUID(undefined, { each: true })
   @ApiPropertyOptional({
-    description: 'Product IDs (used when hasKit is true and no kitId provided)',
+    description: 'Product IDs, kits included (used when hasKit is true)',
     type: [String],
   })
   productIds?: string[];
@@ -261,6 +262,7 @@ export class UpdateTicketDto {
   @IsBoolean()
   hasKit?: boolean;
 
+  /** [KIT ANTIGO — desativado em 16/12/2026] Aceito e ignorado: o kit vai em `productIds`. */
   @IsOptional()
   @IsUUID()
   kitId?: string;

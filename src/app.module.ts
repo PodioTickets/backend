@@ -20,7 +20,8 @@ import { OrganizersModule } from './app/organizers/organizers.module';
 import { OrganizationsModule } from './app/organizations/organizations.module';
 import { RegistrationsModule } from './app/registrations/registrations.module';
 import { PaymentsModule } from './app/payments/payments.module';
-import { KitsModule } from './app/kits/kits.module';
+// [KIT ANTIGO — desativado em 16/12/2026] kit agora é Product com isKit = true.
+// import { KitsModule } from './app/kits/kits.module';
 import { ModalitiesModule } from './app/modalities/modalities.module';
 import { QuestionsModule } from './app/questions/questions.module';
 import { CouponsModule } from './app/coupons/coupons.module';
@@ -58,7 +59,7 @@ import { GeoModule } from './app/geo/geo.module';
     OrganizationsModule,
     RegistrationsModule,
     PaymentsModule,
-    KitsModule,
+    // KitsModule, // [KIT ANTIGO — desativado em 16/12/2026]
     ModalitiesModule,
     QuestionsModule,
     CouponsModule,

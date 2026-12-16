@@ -88,6 +88,32 @@ describe('ProductsService — sortOrder das variações', () => {
     ]);
   });
 
+  it.each([false, true])('CREATE: produto e kit gravam várias variações do mesmo jeito (isKit=%s)', async (isKit) => {
+    let captured: any;
+    client.product.create.mockImplementation(({ data }: any) => {
+      captured = data;
+      client.product.findUnique.mockResolvedValue({ id: 'p1', name: data.name, image: null, images: [], variations: [], variationGroups: [] });
+      return { id: 'p1' };
+    });
+
+    await service.create('admin-1', 'evt-1', {
+      name: 'Camiseta',
+      isRequired: true,
+      isKit,
+      variationGroups: [
+        { name: 'Tamanho', variations: [{ name: 'P', stock: 10 }, { name: 'M', stock: 0 }] },
+        { name: 'Cor', variations: [{ name: 'Azul', stock: 0 }] },
+      ],
+    } as any);
+
+    expect(captured.isKit).toBe(isKit);
+    expect(createdOptions()).toEqual([
+      expect.objectContaining({ name: 'P', groupId: 'g-Tamanho', stock: 10, availableStock: 10 }),
+      expect.objectContaining({ name: 'M', groupId: 'g-Tamanho', stock: 0 }),
+      expect.objectContaining({ name: 'Azul', groupId: 'g-Cor', stock: 0 }),
+    ]);
+  });
+
   it('CREATE: availableStock parte igual ao stock (limite) — nada vendido ainda', async () => {
     let captured: any;
     client.product.create.mockImplementation(({ data }: any) => {
