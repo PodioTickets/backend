@@ -4,7 +4,10 @@
  * Garante que a ordem do array recebido é persistida como `sortOrder` (índice 0,1,2…) no
  * create E recomputada no update (permite reordenar). Fix do bug "P,M,G voltava G,M,P".
  */
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { Test, TestingModule } from '@nestjs/testing';
+import { CreateProductDto } from '../dto/create-product.dto';
 import { ProductsService } from '../products.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { OrganizationsService } from '../../organizations/organizations.service';
@@ -61,6 +64,20 @@ describe('ProductsService — sortOrder das variações', () => {
 
   /** Opções criadas (na ordem), no formato `data` de cada `productVariation.create`. */
   const createdOptions = () => client.productVariation.create.mock.calls.map((c: any[]) => c[0].data);
+
+  it('nome: até 80 caracteres; nome antigo maior só passa se não mudar', async () => {
+    const errorsFor = (name: string) => validate(plainToInstance(CreateProductDto, { name }));
+    const hasNameError = async (name: string) => (await errorsFor(name)).some((e) => e.property === 'name');
+    expect(await hasNameError('a'.repeat(80))).toBe(false);
+    expect(await hasNameError('a'.repeat(81))).toBe(true);
+
+    const legacyName = 'b'.repeat(95);
+    client.product.findUnique.mockResolvedValue({ id: 'p1', eventId: 'evt-1', name: legacyName, tickets: [], variations: [], variationGroups: [] });
+    await expect(service.update('admin-1', 'evt-1', 'p1', { name: 'c'.repeat(81) } as any)).rejects.toThrow('no máximo 80');
+    expect(client.product.update).not.toHaveBeenCalled();
+    await service.update('admin-1', 'evt-1', 'p1', { name: legacyName } as any);
+    expect(client.product.update).toHaveBeenCalled();
+  });
 
   it('CREATE: grava sortOrder pela ordem do array (P=0, M=1, G=2)', async () => {
     let captured: any;

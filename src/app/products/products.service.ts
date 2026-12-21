@@ -15,7 +15,12 @@ import {
   type ProductBeforeAudit,
   type ProductVariationAuditSnapshot,
 } from './product-audit.helpers';
-import { DEFAULT_NO_INTEREST_VARIATION_NAME, PRODUCT_VARIATIONS_INCLUDE } from './product.constants';
+import {
+  DEFAULT_NO_INTEREST_VARIATION_NAME,
+  PRODUCT_NAME_MAX_LENGTH,
+  PRODUCT_NAME_TOO_LONG_MESSAGE,
+  PRODUCT_VARIATIONS_INCLUDE,
+} from './product.constants';
 import type { ProductVariationGroupDto } from './dto/create-product.dto';
 import { isNoInterestVariation } from '../../common/utils/product-variation.util';
 
@@ -749,6 +754,15 @@ export class ProductsService {
 
     if (!product || product.eventId !== eventId) {
       throw new NotFoundException('Product not found');
+    }
+
+    // Nome antigo acima do limite pode ser reenviado igual; só nome novo é validado.
+    if (
+      updateProductDto.name !== undefined &&
+      updateProductDto.name.length > PRODUCT_NAME_MAX_LENGTH &&
+      updateProductDto.name.trim() !== product.name.trim()
+    ) {
+      throw new BadRequestException(PRODUCT_NAME_TOO_LONG_MESSAGE);
     }
 
     // Não permitir atualizar produtos vinculados a ingressos vendidos

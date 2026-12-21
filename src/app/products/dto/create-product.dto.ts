@@ -16,6 +16,7 @@ import {
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PRODUCT_NAME_MAX_LENGTH, PRODUCT_NAME_TOO_LONG_MESSAGE } from '../product.constants';
 
 /** Opção de uma variação (grupo) do produto ou kit. Sem preço próprio no fluxo novo (vale o basePrice). */
 export class ProductVariationGroupOptionDto {
@@ -135,9 +136,9 @@ export class ProductVariationDto {
 
 export class CreateProductDto {
   @IsString()
-  @MaxLength(255)
+  @MaxLength(PRODUCT_NAME_MAX_LENGTH, { message: PRODUCT_NAME_TOO_LONG_MESSAGE })
   @ApiProperty({
-    description: 'Product name (max 255 characters)',
+    description: 'Product name (max 80 characters)',
     example: 'Camiseta',
   })
   name: string;

@@ -4,6 +4,10 @@
  * pode ser importado por ProductsService e TicketsService com segurança.
  */
 
+/** Limite do nome de produto e kit (igual ao `maxLength` dos modais do front). */
+export const PRODUCT_NAME_MAX_LENGTH = 80;
+export const PRODUCT_NAME_TOO_LONG_MESSAGE = `O nome deve ter no máximo ${PRODUCT_NAME_MAX_LENGTH} caracteres.`;
+
 /**
  * Nome da variação padrão "opt-out" criada automaticamente para produtos
  * NÃO obrigatórios. Representa "não quero este item" — deve permanecer
