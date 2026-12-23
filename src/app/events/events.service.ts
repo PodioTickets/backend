@@ -400,8 +400,47 @@ export class EventsService {
     clientIp?: string | null,
   ) {
     // Verificar se o usuário tem permissão para criar eventos
-    const prismaWrite = this.prisma.getWriteClient();
     const member = await this.resolveCreateEventMember(userId);
+    return this.createInOrganization(userId, member, createEventDto, clientIp);
+  }
+
+  /**
+   * [Admin] Cria um evento em nome de uma organização. Mesmas regras do `create`;
+   * só a organização vem de fora em vez do vínculo do usuário. Quem chama garante
+   * que o usuário é admin (`AdminGuard`).
+   */
+  async createForOrganization(
+    adminUserId: string,
+    organizationId: string,
+    createEventDto: CreateEventDto,
+    clientIp?: string | null,
+  ) {
+    const organization = await this.prisma.getWriteClient().organization.findUnique({
+      where: { id: organizationId },
+      select: { id: true, isActive: true },
+    });
+    if (!organization) {
+      throw new NotFoundException('Organização não encontrada');
+    }
+    if (!organization.isActive) {
+      throw new BadRequestException('Organização inativa não pode receber novos eventos');
+    }
+    return this.createInOrganization(
+      adminUserId,
+      { organizationId },
+      createEventDto,
+      clientIp,
+    );
+  }
+
+  /** Criação em si. `member` sem `id`/`role` = criado por um admin, fora da organização. */
+  private async createInOrganization(
+    userId: string,
+    member: { organizationId: string; id?: string; role?: string },
+    createEventDto: CreateEventDto,
+    clientIp?: string | null,
+  ) {
+    const prismaWrite = this.prisma.getWriteClient();
 
     // Nome do evento é ÚNICO por organização (independe da data). A checagem ao
     // vivo no wizard (isEventNameAvailable) usa a MESMA regra — manter em sincronia.
@@ -503,7 +542,7 @@ export class EventsService {
 
     // Garante que o EMPLOYEE criador tenha acesso ao evento que acabou de criar,
     // independente de restrictedToEvents ou whitelist prévia.
-    if (member.role === 'EMPLOYEE') {
+    if (member.role === 'EMPLOYEE' && member.id) {
       await prismaWrite.organizationMemberEventAccess.upsert({
         where: {
           organizationMemberId_eventId: {

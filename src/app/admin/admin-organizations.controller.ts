@@ -1,6 +1,6 @@
 import {
   Controller, Get, Patch, Post, Delete, Body, Param, Query,
-  UseGuards, DefaultValuePipe, ParseIntPipe,
+  UseGuards, DefaultValuePipe, ParseIntPipe, ParseUUIDPipe, Req,
 } from '@nestjs/common';
 import {
   ApiTags, ApiOperation, ApiBearerAuth,
@@ -17,6 +17,9 @@ import {
   PatchMemberSettingsDto,
   PixKeyItemDto,
 } from '../organizations/dto/organization.dto';
+import { EventsService } from '../events/events.service';
+import { CreateEventDto } from '../events/dto/create-event.dto';
+import { getClientIp } from '../../common/utils/client-ip.util';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AdminGuard } from '../auth/guards/admin.guard';
 import { NoCache } from 'src/common/decorators/cache.decorator';
@@ -69,6 +72,7 @@ export class AdminOrganizationsController {
   constructor(
     private readonly adminOrganizationsService: AdminOrganizationsService,
     private readonly organizationsService: OrganizationsService,
+    private readonly eventsService: EventsService,
   ) {}
 
   @Get()
@@ -168,6 +172,24 @@ export class AdminOrganizationsController {
   @ApiResponse({ status: 404, description: 'Organization not found' })
   updateOrganization(@Param('id') id: string, @Body() body: UpdateOrganizationBodyDto) {
     return this.adminOrganizationsService.updateOrganization(id, body);
+  }
+
+  @Post(':id/events')
+  @ApiOperation({
+    summary: '[Admin] Cria um evento (rascunho) em nome da organização',
+    description: 'Mesmo corpo, regras e resposta do `POST /events`, na organização informada.',
+  })
+  @ApiParam({ name: 'id', type: String, description: 'Organization UUID' })
+  @ApiBody({ type: CreateEventDto })
+  @ApiResponse({ status: 201, description: 'Event created successfully' })
+  @ApiResponse({ status: 400, description: 'Organização inativa, nome de evento já usado ou dados inválidos' })
+  @ApiResponse({ status: 404, description: 'Organização não encontrada' })
+  createEvent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateEventDto,
+    @Req() req: any,
+  ) {
+    return this.eventsService.createForOrganization(req.user.id, id, dto, getClientIp(req));
   }
 
   // ── Members ────────────────────────────────────────────────────────────────
