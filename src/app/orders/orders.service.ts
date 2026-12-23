@@ -95,6 +95,31 @@ export {
   computeCouponCoveredUnits,
 };
 
+/** JSON com chaves ordenadas: compara conteúdo gravado vs. recalculado sem depender da ordem das chaves. */
+function canonicalJson(value: any): string {
+  const sort = (v: any): any =>
+    Array.isArray(v)
+      ? v.map(sort)
+      : v && typeof v === 'object' && !(v instanceof Date)
+        ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]))
+        : v;
+  return JSON.stringify(sort(value ?? null));
+}
+
+/** O que define o produto escolhido (e o preço) — sem os campos de controle de estoque. */
+function productSelectionKey(items: any[] | null | undefined): string {
+  return canonicalJson(
+    (items ?? []).map((it: any) => ({
+      productId: it.productId,
+      variationIds: it.variationIds ?? (it.variationId ? [it.variationId] : []),
+      quantity: it.quantity ?? 1,
+      participantEmail: (it.participantEmail ?? '').toLowerCase(),
+      participantIndex: typeof it.participantIndex === 'number' ? it.participantIndex : null,
+      unitPrice: it.unitPrice ?? 0,
+    })),
+  );
+}
+
 // ─── typed error helpers ─────────────────────────────────────────────────────
 
 class AppConflictException extends ConflictException {
@@ -2735,6 +2760,14 @@ export class OrdersService {
     // Completa com slots VAZIOS até o total reservado (mantém os N slots; vazios = provisórios).
     const filledParticipants = [...participants];
     while (filledParticipants.length < totalReserved) filledParticipants.push({});
+    if (
+      this.unchangedWhilePaymentPending(
+        order,
+        canonicalJson(filledParticipants) !== canonicalJson(order.pendingParticipants),
+      )
+    ) {
+      return orderShape(order);
+    }
 
     const ticketsSubtotalNew = reservedTickets.reduce(
       (sum: number, rt: any) => sum + (rt.unitPrice ?? 0) * (rt.quantity ?? 0),
@@ -2766,7 +2799,7 @@ export class OrdersService {
       productsSubtotal,
       { pendingProducts: (order.pendingProducts as any[]) ?? [] },
     );
-    const newFinalAmount = Math.max(0, newTotalAmount - newDiscount);
+    const priced = this.priceAfterPatch(order, Math.max(0, newTotalAmount - newDiscount));
 
     // Só atualiza os dados do pedido — NÃO toca em reserva/estoque/placeholders (fixos).
     const updated = await w.order.update({
@@ -2775,7 +2808,7 @@ export class OrdersService {
         pendingParticipants: filledParticipants, // versão normalizada + slots vazios
         totalAmount: newTotalAmount,
         discount: newDiscount,
-        finalAmount: newFinalAmount,
+        ...priced,
         ...(autoCouponId && { couponId: autoCouponId }),
         ...((shouldRemoveQuantityCoupon || shouldRemoveAgeCoupon) && { couponId: null }),
         ...stackedAutoData(stackedAutoCouponId, stackedAutoDiscount),
@@ -2806,6 +2839,7 @@ export class OrdersService {
   async removeReservedSlot(userId: string, orderId: string, slotIndex: number): Promise<Record<string, any>> {
     const order = await this.findOrderForWrite(userId, orderId);
     this.assertPending(order);
+    this.unchangedWhilePaymentPending(order, true);
 
     const w: any = this.prisma.getWriteClient();
     const reservedTickets = (order.reservedTickets ?? []) as any[];
@@ -2902,7 +2936,7 @@ export class OrdersService {
       stackedAutoDiscount,
       extraAutoCoupons,
     } = await this.evaluateAutoCoupons(order, filledParticipants, newReservedTickets, ticketsSubtotal, productsSubtotal, { pendingProducts: (order.pendingProducts as any[]) ?? [] });
-    const newFinalAmount = Math.max(0, newTotalAmount - newDiscount);
+    const priced = this.priceAfterPatch(order, Math.max(0, newTotalAmount - newDiscount));
 
     const updated = await w.$transaction(async (tx: any) => {
       // 1) libera 1 vaga do lote do slot removido (LEAST evita ultrapassar quantity).
@@ -2940,8 +2974,8 @@ export class OrdersService {
           pendingParticipants: filledParticipants,
           totalAmount: newTotalAmount,
           discount: newDiscount,
-          finalAmount: newFinalAmount,
-          ...(autoCouponId && { couponId: autoCouponId }),
+          ...priced,
+            ...(autoCouponId && { couponId: autoCouponId }),
           ...((shouldRemoveQuantityCoupon || shouldRemoveAgeCoupon) && { couponId: null }),
           ...stackedAutoData(stackedAutoCouponId, stackedAutoDiscount),
           ...extraAutoData(extraAutoCoupons),
@@ -2976,6 +3010,17 @@ export class OrdersService {
         'DISCOUNT_CONFLICT',
         'Não é possível usar cupom e voucher ao mesmo tempo',
       );
+    }
+
+    const sameCode = (requested: string | undefined, current: string | null | undefined) =>
+      (requested ?? '').trim().toUpperCase() === (current ?? '').trim().toUpperCase();
+    if (
+      this.unchangedWhilePaymentPending(
+        order,
+        !sameCode(dto.couponCode, order.coupon?.code) || !sameCode(dto.voucherCode, order.voucher?.code),
+      )
+    ) {
+      return orderShape(order);
     }
 
     // #3 (checkout-coupons-server-spec §3.5): cupom/voucher inválido/expirado/abaixo do
@@ -3050,11 +3095,19 @@ export class OrdersService {
               'Este voucher já está sendo usado em outro pedido.',
             );
           }
-          const finalAmountV = Math.max(0, order.totalAmount - discount);
+          const pricedV = this.priceAfterPatch(order, Math.max(0, order.totalAmount - discount));
           const updatedV = await w.order.update({
             where: { id: orderId },
             // couponId: null → libera também a reserva de cupom anterior (couponReservedUnits: 0).
-            data: { couponId: null, couponReservedUnits: 0, ...extraAutoData([]), voucherId, discount, finalAmount: finalAmountV, updatedAt: new Date() },
+            data: {
+              couponId: null,
+              couponReservedUnits: 0,
+              ...extraAutoData([]),
+              voucherId,
+              discount,
+              ...pricedV,
+              updatedAt: new Date(),
+            },
             include: ORDER_INCLUDE,
           });
           return {
@@ -3273,7 +3326,7 @@ export class OrdersService {
       );
     }
 
-    const finalAmount = Math.max(0, order.totalAmount - discount);
+    const priced = this.priceAfterPatch(order, Math.max(0, order.totalAmount - discount));
 
     const updated = await w.order.update({
       where: { id: orderId },
@@ -3285,7 +3338,7 @@ export class OrdersService {
         ...autoSlot,
         voucherId,
         discount,
-        finalAmount,
+        ...priced,
         updatedAt: new Date(),
       },
       include: ORDER_INCLUDE,
@@ -3426,6 +3479,15 @@ export class OrdersService {
       });
     }
 
+    if (
+      this.unchangedWhilePaymentPending(
+        order,
+        productSelectionKey(enrichedProducts) !== productSelectionKey(order.pendingProducts as any[]),
+      )
+    ) {
+      return orderShape(order);
+    }
+
     const ticketsSubtotal = reservedTickets.reduce(
       (sum: number, rt: any) => sum + rt.unitPrice * rt.quantity,
       0,
@@ -3446,7 +3508,7 @@ export class OrdersService {
       extraAutoCoupons,
     } = await this.evaluateAutoCoupons(order, participants, reservedTickets, ticketsSubtotal, productsSubtotal, { pendingProducts: enrichedProducts });
 
-    const finalAmount = Math.max(0, totalAmount - newDiscount);
+    const priced = this.priceAfterPatch(order, Math.max(0, totalAmount - newDiscount));
 
     // Hold de estoque das variações (opcional/não-incluso, limitado). Atômico: libera os holds
     // do estado ANTERIOR (pode ser re-chamada da rota) e readquire os novos; se alguma variação
@@ -3486,8 +3548,8 @@ export class OrdersService {
           pendingProducts: enrichedProducts,
           totalAmount,
           discount: newDiscount,
-          finalAmount,
-          ...(autoCouponId && { couponId: autoCouponId }),
+          ...priced,
+            ...(autoCouponId && { couponId: autoCouponId }),
           ...((shouldRemoveQuantityCoupon || shouldRemoveAgeCoupon) && { couponId: null }),
           ...stackedAutoData(stackedAutoCouponId, stackedAutoDiscount),
           ...extraAutoData(extraAutoCoupons),
@@ -5140,6 +5202,37 @@ export class OrdersService {
         'Pedido não está mais pendente e não pode ser alterado',
       );
     }
+  }
+
+  /**
+   * Total de um pedido PENDING recalculado por um PATCH. Antes do /pay o pedido não tem taxa
+   * gravada e o finalAmount é só a base; o /pay congela a taxa (serviceFee +
+   * participantFeePercent) e grava o finalAmount COM ela — é o valor do QR. Recalcular só a
+   * base depois do /pay deixava o finalAmount sem a taxa: o pedido era confirmado assim e o
+   * repasse (finalAmount − serviceFee) descontava a taxa do organizador.
+   */
+  private priceAfterPatch(order: any, base: number): { finalAmount: number; serviceFee?: number } {
+    if (!((order.serviceFee ?? 0) > 0)) return { finalAmount: base };
+    const percent = order.participantFeePercent ?? order.event?.participantFeePercent ?? 0;
+    const serviceFee = Math.round(base * (percent / 100));
+    return { finalAmount: base + serviceFee, serviceFee };
+  }
+
+  /**
+   * Com um pagamento PENDING (PIX aguardando, cartão em análise, débito no 3DS), o valor
+   * cobrado é o que o /pay calculou. O checkout reenvia participantes e produtos sozinho:
+   * reenvio idêntico não grava nada (devolve `true` e o caller retorna o pedido como está).
+   * Mudança de verdade é recusada, porque o pagamento em aberto confirmaria o pedido com um
+   * valor diferente do cobrado — e recalcular aqui nem sempre reproduz o /pay (ex.: cupom
+   * manual acumulado com automático).
+   */
+  private unchangedWhilePaymentPending(order: any, changed: boolean): boolean {
+    if (order.payment?.status !== PaymentStatus.PENDING) return false;
+    if (!changed) return true;
+    throw new AppConflictException(
+      'PAYMENT_IN_PROGRESS',
+      'Este pedido já tem um pagamento gerado e não pode mais ser alterado. Conclua o pagamento ou cancele o pedido para começar de novo.',
+    );
   }
 
   /**
