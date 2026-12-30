@@ -12,6 +12,7 @@ import { DashboardRankingsQueryDto } from './dto/rankings.dto';
 import { DashboardSecondaryQueryDto } from './dto/secondary.dto';
 import { lotDepletionStatus } from './lot-depletion.util';
 import { resolveActiveBatch } from '../../tickets/batch-active.util';
+import { NO_INTEREST_VARIATION_NAME } from '../../../common/utils/product-variation.util';
 import { eventWindowInstant } from '../../../common/utils/brt-date.util';
 import {
   DashboardPeriod,
@@ -294,6 +295,7 @@ export class DashboardService {
       lotsNearDepletion,
       salesByPaymentMethod,
       soldValueByBatchId,
+      registrationsByKit,
     ] = await Promise.all([
       this.queryTicketRanking(eventId, dateRange, ticketIds, organizerFeeRate),
       this.ticketsService.findAll(eventId, {
@@ -305,6 +307,8 @@ export class DashboardService {
       this.buildLotsNearDepletion(eventId),
       this.buildSalesByPaymentMethod(eventId, dateRange, ticketIds, organizerFeeRate),
       this.querySoldValueByBatch(eventId),
+      // Só no modal "Detalhes do ingresso" (um ingresso filtrado).
+      ticketIds?.length === 1 ? this.queryRegistrationsByKit(eventId, dateRange, ticketIds) : [],
     ]);
 
     const total = rankingRows.length;
@@ -342,9 +346,15 @@ export class DashboardService {
             total,
             totalPages: Math.ceil(total / ticketRankingLimit),
           },
+          // Soma de TODAS as páginas (cabeçalho do card).
+          totals: {
+            quantity: rankingRows.reduce((sum, r) => sum + Number(r.quantity), 0),
+            total: rankingRows.reduce((sum, r) => sum + Number(r.total_net), 0),
+          },
         },
         tickets: ticketsWithNet,
         topProductVariations,
+        registrationsByKit,
         lotsNearDepletion,
         salesByPaymentMethod,
       },
@@ -1010,6 +1020,51 @@ export class DashboardService {
     };
   }
 
+  /**
+   * Inscrições pagas por kit: do ingresso inteiro (`productId` null) e de quem levou cada
+   * produto. `kitId` null = sem kit. Quem escolheu só "Sem interesse" não levou o item.
+   */
+  private async queryRegistrationsByKit(eventId: string, dateRange: DateRange, ticketIds: string[]) {
+    const rows = await this.prisma.getReadClient().$queryRaw<
+      { product_id: string | null; kit_id: string | null; registrations: bigint }[]
+    >(Prisma.sql`
+      WITH regs AS (
+        SELECT DISTINCT r.id
+        FROM "Registration" r
+        INNER JOIN "Order" o ON o.id = r."orderId"
+        INNER JOIN "Payment" p ON p."orderId" = o.id
+        WHERE r."eventId" = ${eventId}::uuid
+          AND r.status = 'CONFIRMED'::"RegistrationStatus"
+          AND p.status = 'PAID'::"PaymentStatus"
+          ${this.sqlDateFilter(dateRange, 'o')}
+          ${this.sqlTicketIdsFilter(ticketIds, 'r')}
+      ),
+      items AS (
+        SELECT DISTINCT rp."registrationId" AS reg_id, rp."productId" AS product_id, pr."isKit" AS is_kit
+        FROM "RegistrationProduct" rp
+        INNER JOIN regs ON regs.id = rp."registrationId"
+        INNER JOIN "Product" pr ON pr.id = rp."productId"
+        LEFT JOIN LATERAL (
+          SELECT bool_and(lower(trim(pv.name)) = ${NO_INTEREST_VARIATION_NAME.toLowerCase()}) AS refused
+          FROM "ProductVariation" pv
+          WHERE pv.id = ANY(CASE WHEN cardinality(rp."variationIds") > 0 THEN rp."variationIds" ELSE ARRAY[rp."variationId"] END)
+        ) v ON TRUE
+        WHERE v.refused IS NOT TRUE
+      )
+      SELECT NULL::uuid AS product_id, k.product_id AS kit_id, COUNT(*)::bigint AS registrations
+      FROM regs
+      LEFT JOIN items k ON k.reg_id = regs.id AND k.is_kit
+      GROUP BY k.product_id
+      UNION ALL
+      SELECT i.product_id, k.product_id, COUNT(*)::bigint
+      FROM items i
+      LEFT JOIN items k ON k.reg_id = i.reg_id AND k.is_kit
+      WHERE NOT i.is_kit
+      GROUP BY i.product_id, k.product_id;
+    `);
+    return rows.map((r) => ({ productId: r.product_id, kitId: r.kit_id, registrations: Number(r.registrations) }));
+  }
+
   private async buildTopProductVariations(
     eventId: string,
     dateRange: DateRange,
@@ -1067,8 +1122,12 @@ export class DashboardService {
         id: true,
         name: true,
         image: true,
-        variations: { select: { id: true, name: true, stock: true, groupId: true }, orderBy: { name: 'asc' } },
-        variationGroups: { select: { id: true, name: true } },
+        isKit: true,
+        variations: {
+          select: { id: true, name: true, stock: true, availableStock: true, sortOrder: true, groupId: true },
+          orderBy: { name: 'asc' },
+        },
+        variationGroups: { select: { id: true, name: true, sortOrder: true } },
       },
     });
 
@@ -1105,7 +1164,7 @@ export class DashboardService {
 
         // Kits vendidos (não a soma das opções: com várias variações cada kit conta 1x por grupo).
         const totalSold = sales.totalUnits;
-        const groupNameById = new Map(product.variationGroups.map((g) => [g.id, g.name]));
+        const groupById = new Map(product.variationGroups.map((g) => [g.id, g]));
         const multiGroup = product.variationGroups.length > 1;
         const variations: {
           variationId: string | null;
@@ -1113,6 +1172,9 @@ export class DashboardService {
           groupId: string | null;
           groupName: string | null;
           variationLabel: string;
+          /** Ordem do organizador: da variação (grupo) e da opção dentro dela. */
+          groupSortOrder: number;
+          sortOrder: number;
           quantitySold: number;
           percentage: number;
           remainingStock: number | null;
@@ -1123,9 +1185,11 @@ export class DashboardService {
           const quantitySold = sales.byVariation.get(v.id) ?? 0;
           const percentage = totalSold > 0 ? Math.round((quantitySold / totalSold) * 10000) / 100 : 0;
           const isUnlimited = v.stock === null || v.stock === 0;
-          const remainingStock = isUnlimited ? null : v.stock;
-          const totalStock = isUnlimited ? null : (v.stock ?? 0) + quantitySold;
-          const groupName = v.groupId ? groupNameById.get(v.groupId) ?? null : null;
+          // `stock` é o LIMITE configurado; o restante é `availableStock` (product-stock.util).
+          const remainingStock = isUnlimited ? null : Math.max(v.availableStock, 0);
+          const totalStock = isUnlimited ? null : v.stock;
+          const group = v.groupId ? groupById.get(v.groupId) : undefined;
+          const groupName = group?.name ?? null;
           variations.push({
             variationId: v.id,
             variationName: v.name,
@@ -1133,6 +1197,8 @@ export class DashboardService {
             groupName,
             // Com 2+ variações, o nome do grupo identifica a opção ("Tamanho do short: M").
             variationLabel: multiGroup && groupName ? `${groupName}: ${v.name}` : v.name,
+            groupSortOrder: group?.sortOrder ?? 0,
+            sortOrder: v.sortOrder,
             quantitySold,
             percentage,
             remainingStock,
@@ -1149,6 +1215,8 @@ export class DashboardService {
             groupId: null,
             groupName: null,
             variationLabel: 'Sem variação',
+            groupSortOrder: 0,
+            sortOrder: 0,
             quantitySold: noVariation,
             percentage,
             remainingStock: null,
@@ -1162,6 +1230,7 @@ export class DashboardService {
           productId: product.id,
           productName: product.name,
           productImage: product.image ?? null,
+          isKit: product.isKit,
           totalQuantitySold: totalSold,
           totalSoldAmount: sales.totalSoldAmount,
           variations,

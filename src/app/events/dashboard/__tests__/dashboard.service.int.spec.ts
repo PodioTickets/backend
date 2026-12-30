@@ -478,6 +478,64 @@ describe('DashboardService (integração, banco real)', () => {
       expect(ranking[1].quantity).toBe(1);
       expect(ranking[1].total).toBe(4000);
       expect(res.data.ticketRanking.pagination.total).toBe(2);
+      expect(res.data.ticketRanking.totals).toEqual({ quantity: 3, total: 20000 });
+      // Sem um ingresso filtrado, o cruzamento por kit não é calculado.
+      expect(res.data.registrationsByKit).toEqual([]);
+    });
+
+    it('com 1 ingresso: inscrições por kit, "Sem interesse" fora e estoque restante = availableStock', async () => {
+      const { adminUserId, eventId } = await seedOrgUserEvent(prisma);
+      const t = await seedTicketWithBatch(eventId);
+      const kit = await db().product.create({
+        data: {
+          eventId, name: 'Kit', isKit: true,
+          variations: { create: [
+            { name: 'M', price: 0, stock: 10, availableStock: 1, sortOrder: 1 },
+            { name: 'Sem interesse', price: 0 },
+          ] },
+        },
+        include: { variations: true },
+      });
+      const cap = await db().product.create({ data: { eventId, name: 'Boné' } });
+      const m = kit.variations.find((v) => v.name === 'M')!;
+      const none = kit.variations.find((v) => v.name !== 'M')!;
+      const { registrationIds } = await seedOrder({
+        eventId, buyerUserId: adminUserId, ticketId: t.ticketId, batchId: t.batchId,
+        finalAmount: 10000, serviceFee: 0, organizerFeePercent: 0,
+        participants: [
+          { userId: adminUserId },
+          { userId: await seedUser(prisma, 'USER') },
+          { userId: await seedUser(prisma, 'USER') },
+        ],
+      });
+      const item = (registrationId: string, productId: string, variationId?: string) => ({
+        registrationId, productId, variationId, variationIds: variationId ? [variationId] : [], unitPrice: 0, totalPrice: 0,
+      });
+      await db().registrationProduct.createMany({
+        data: [
+          item(registrationIds[0], kit.id, m.id),
+          item(registrationIds[0], cap.id),
+          item(registrationIds[1], kit.id, none.id),
+          item(registrationIds[1], cap.id),
+        ],
+      });
+
+      const res: any = await service.getRankings(adminUserId, eventId, {
+        period: DashboardPeriod.GERAL, ticketIds: [t.ticketId],
+      } as any);
+
+      expect(res.data.registrationsByKit).toHaveLength(4);
+      expect(res.data.registrationsByKit).toEqual(expect.arrayContaining([
+        { productId: null, kitId: kit.id, registrations: 1 },
+        { productId: null, kitId: null, registrations: 2 },
+        { productId: cap.id, kitId: kit.id, registrations: 1 },
+        { productId: cap.id, kitId: null, registrations: 1 },
+      ]));
+      const top = res.data.topProductVariations.find((p: any) => p.productId === kit.id);
+      expect(top.isKit).toBe(true);
+      expect(top.variations.find((v: any) => v.variationName === 'M')).toMatchObject({
+        quantitySold: 1, remainingStock: 1, totalStock: 10, sortOrder: 1,
+      });
     });
 
     it('injeta organizerNet em cada ingresso do bloco tickets (mesma fonte do ticketRanking; 0 sem venda)', async () => {
